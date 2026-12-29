@@ -1,0 +1,8 @@
+name: astrbot_plugin_jingjing_ledger
+display_name: 鲸鲸记账房
+author: XiubaiZero
+desc: 手机单笔脱敏账单同步、主人私聊只读查账与个人资金日报（单主人，默认关闭）
+version: v0.2.2
+astrbot_version: ">=4.29.3,<5"
+support_platforms:
+  - aiocqhttp

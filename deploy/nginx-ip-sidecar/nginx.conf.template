@@ -1,0 +1,122 @@
+# Route A: Hardened Nginx reverse proxy for bare public IPv4 HTTPS (v0.2.1)
+# Uses Let's Encrypt `shortlived` IP SAN certificate (GA 2026-01-15, ~160h validity).
+# CRITICAL (RFC 6066): Clients connecting to https://<PUBLIC_IP> send NO SNI.
+# Therefore NEVER enable `ssl_reject_handshake` here; instead enforce HTTP Host == <PUBLIC_IP>.
+# Replace every `<PUBLIC_IP>` placeholder with your server public IPv4 before deployment.
+
+worker_processes 1;
+
+events {
+    worker_connections 512;
+}
+
+http {
+    include       /etc/nginx/mime.types;
+    default_type  application/octet-stream;
+    server_tokens off;
+
+    # Per-IP rate limiting + concurrent connection limit
+    limit_req_zone  $binary_remote_addr zone=ledger_pair:2m rate=6r/m;
+    limit_req_zone  $binary_remote_addr zone=ledger_api:2m  rate=60r/m;
+    limit_conn_zone $binary_remote_addr zone=ledger_conn:2m;
+
+    # Sanitized access log: NEVER logs $http_authorization, $request_body, or $args
+    log_format ledger_safe '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent';
+
+    # Port 80: ONLY serves Let's Encrypt HTTP-01 challenge; everything else silently dropped (444)
+    server {
+        listen 80 default_server;
+        server_name <PUBLIC_IP> "";
+
+        if ($host != "<PUBLIC_IP>") {
+            return 444;
+        }
+
+        location ^~ /.well-known/acme-challenge/ {
+            limit_except GET HEAD { deny all; }
+            root /var/www/acme;
+            default_type "text/plain";
+            access_log off;
+        }
+
+        location / {
+            return 444;
+        }
+    }
+
+    # Port 443: Accepts bare IPv4 connections (empty SNI) and enforces HTTP Host == <PUBLIC_IP>
+    server {
+        listen 443 ssl default_server;
+        http2 on;
+        server_name <PUBLIC_IP> "";
+
+        # Complete IP SAN certificate chain (leaf + intermediate CA)
+        ssl_certificate     /etc/nginx/ssl/ip.fullchain.cer;
+        ssl_certificate_key /etc/nginx/ssl/ip.key;
+        ssl_protocols       TLSv1.2 TLSv1.3;
+        ssl_prefer_server_ciphers on;
+
+        if ($host != "<PUBLIC_IP>") {
+            return 444;
+        }
+
+        limit_conn ledger_conn 10;
+        client_max_body_size 8k;
+        client_header_timeout 10s;
+        client_body_timeout 10s;
+        keepalive_timeout 30s;
+        send_timeout 10s;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        access_log /var/log/nginx/ledger_access.log ledger_safe;
+
+        location = /v1/pair {
+            limit_req zone=ledger_pair burst=3 nodelay;
+            limit_except POST { deny all; }
+            proxy_pass http://127.0.0.1:18641;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header Authorization $http_authorization;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_read_timeout 15s;
+        }
+
+        location = /v1/entries/events {
+            limit_req zone=ledger_api burst=20 nodelay;
+            limit_except POST { deny all; }
+            proxy_pass http://127.0.0.1:18641;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header Authorization $http_authorization;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_read_timeout 15s;
+        }
+
+        location = /v1/reconciliation {
+            limit_req zone=ledger_api burst=10 nodelay;
+            limit_except GET { deny all; }
+            proxy_pass http://127.0.0.1:18641;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header Authorization $http_authorization;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_read_timeout 15s;
+        }
+
+        location = /v1/entries/manifest {
+            limit_req zone=ledger_api burst=20 nodelay;
+            limit_except GET { deny all; }
+            proxy_pass http://127.0.0.1:18641;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header Authorization $http_authorization;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_read_timeout 15s;
+        }
+
+        # Silently drop any non-whitelisted path (including AstrBot dashboard)
+        location / {
+            return 444;
+        }
+    }
+}

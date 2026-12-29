@@ -1,0 +1,27 @@
+# Reference Nginx sidecar for open-source cloud server deployments (Option 2a).
+# IMPORTANT (Docker bridge anti-"rug pull" discipline):
+# - When sharing network_mode: "service:astrbot" inside the same compose file,
+#   keep `depends_on: { astrbot: { condition: service_started, restart: true } }`
+#   and expose `443:443` on the `astrbot` service (NOT on this sidecar).
+# - Whenever `astrbot` is recreated (image upgrade), recreate both services together.
+
+# Rebind after AstrBot replacement: docker compose up -d --force-recreate --pull never ledger-nginx
+services:
+  ledger-nginx:
+    image: nginx:alpine
+    container_name: dafeiyu-ledger-nginx
+    network_mode: "service:astrbot"
+    depends_on:
+      astrbot:
+        condition: service_started
+        restart: true
+    restart: unless-stopped
+    mem_limit: 64m
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:size=16m
+      - /var/run:size=4m
+      - /var/log/nginx:size=16m
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro

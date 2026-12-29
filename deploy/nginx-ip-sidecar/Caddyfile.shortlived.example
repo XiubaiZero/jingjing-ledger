@@ -1,0 +1,53 @@
+# Open-source alternative for Route A (443-only via TLS-ALPN-01, no port 80 required).
+# Note: Standard official Caddy does NOT include rate_limit (build with xcaddy + mholt/caddy-ratelimit if needed)
+# and uses more RAM than nginx:alpine due to Go GC memory hold (set mem_limit: 128m in Docker).
+# Replace <PUBLIC_IP> and your-email@example.com before use.
+
+{
+    email your-email@example.com
+}
+
+https://<PUBLIC_IP> {
+    tls {
+        issuer acme {
+            profile shortlived
+            disable_http_challenge
+        }
+    }
+
+    request_body {
+        max_size 8KB
+    }
+
+    log {
+        output file /var/log/caddy/ledger_access.log
+        format json
+    }
+
+    @ledger_post {
+        method POST
+        path /v1/pair /v1/entries/events
+    }
+    @ledger_get {
+        method GET
+        path /v1/reconciliation /v1/entries/manifest
+    }
+
+    handle @ledger_post {
+        reverse_proxy 127.0.0.1:18641 {
+            header_down -Server
+            header_up X-Real-IP {remote_host}
+        }
+    }
+
+    handle @ledger_get {
+        reverse_proxy 127.0.0.1:18641 {
+            header_down -Server
+            header_up X-Real-IP {remote_host}
+        }
+    }
+
+    handle {
+        respond 404
+    }
+}

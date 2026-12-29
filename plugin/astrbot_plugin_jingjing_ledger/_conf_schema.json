@@ -1,0 +1,105 @@
+{
+  "receiver": {
+    "description": "01 · 同步接收器",
+    "type": "object",
+    "collapsed": false,
+    "items": {
+      "enabled": {
+        "description": "启用本机同步接收器",
+        "type": "bool",
+        "default": false,
+        "hint": "默认关闭。开启后仅监听 127.0.0.1，请通过受控 HTTPS 反向代理接入。"
+      },
+      "port": {
+        "description": "本机监听端口",
+        "type": "int",
+        "default": 18641,
+        "hint": "仅监听 127.0.0.1，允许范围 1024–65535。",
+        "slider": {
+          "min": 1024,
+          "max": 65535,
+          "step": 1
+        }
+      }
+    }
+  },
+  "owner": {
+    "description": "02 · 主人与权限",
+    "type": "object",
+    "collapsed": false,
+    "items": {
+      "owner_id": {
+        "description": "主人 QQ 号",
+        "type": "string",
+        "default": "",
+        "hint": "唯一允许查询与接收日报的主人 QQ 号。留空时默认静默拒绝全部指令与日报（Fail-Closed）。"
+      },
+      "target_umo": {
+        "description": "主人私聊会话标识",
+        "type": "string",
+        "default": "",
+        "hint": "格式如 aiocqhttp:FriendMessage:主人QQ。留空时请由已配置的主人通过 QQ 私聊发送 /记账 状态 完成绑定。"
+      }
+    }
+  },
+  "report": {
+    "description": "03 · 资金日报",
+    "type": "object",
+    "collapsed": false,
+    "items": {
+      "mode": {
+        "description": "日报调度模式",
+        "type": "string",
+        "default": "disabled",
+        "hint": "三选一互斥：disabled（关闭）、standalone（插件独立定时，默认 00:05 错峰）、external_hook（预留给既有日报链调用）。",
+        "options": [
+          "disabled",
+          "standalone",
+          "external_hook"
+        ]
+      },
+      "timezone": {
+        "description": "统计与推送时区",
+        "type": "string",
+        "default": "Asia/Shanghai",
+        "hint": "采用 IANA 时区名称，默认北京时间（Asia/Shanghai），周一为周首。"
+      },
+      "push_time": {
+        "description": "每日自动推送时间",
+        "type": "string",
+        "default": "00:07",
+        "hint": "24 小时制 HH:MM，仅 standalone 模式生效。默认 00:07 奇分钟错峰，避开 00:00 既有日报、00:05 监控与偶分钟内存采样。"
+      },
+      "catchup_enabled": {
+        "description": "重启漏报补发",
+        "type": "bool",
+        "default": true,
+        "hint": "仅对确定未发出（无 sent/pending/uncertain 记录）的昨日日报在重启后补发一次。"
+      }
+    }
+  },
+  "notify": {
+    "description": "04 · 同步提醒",
+    "type": "object",
+    "collapsed": false,
+    "items": {
+      "on_sync_success": {
+        "description": "单笔同步成功私聊提醒",
+        "type": "bool",
+        "default": false,
+        "hint": "默认关闭。开启后仅向已绑定的主人 QQ 私聊发送脱敏同步提醒（不含备注/商户/订单号），异步执行不阻塞手机同步。"
+      },
+      "batch_window_seconds": {
+        "description": "批量同步合并防抖窗口（秒）",
+        "type": "int",
+        "default": 3,
+        "hint": "窗口内连续同步 2 笔及以上时合并为 1 条汇总提醒，避免刷屏（1–15 秒）。",
+        "slider": {
+          "min": 1,
+          "max": 15,
+          "step": 1
+        }
+      }
+    }
+  }
+}

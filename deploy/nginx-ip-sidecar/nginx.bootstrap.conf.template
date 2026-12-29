@@ -1,0 +1,35 @@
+# Route A Bootstrap Nginx config (port 80 ONLY for initial Let's Encrypt HTTP-01 issuance).
+# Used automatically by `cert_renew_ip.sh --bootstrap` before `ip.fullchain.cer` exists.
+# After certificate issuance, `cert_renew_ip.sh` replaces nginx.conf with full 80+443 nginx.conf.template.
+
+worker_processes 1;
+
+events {
+    worker_connections 512;
+}
+
+http {
+    include       /etc/nginx/mime.types;
+    default_type  application/octet-stream;
+    server_tokens off;
+
+    server {
+        listen 80 default_server;
+        server_name <PUBLIC_IP> "";
+
+        if ($host != "<PUBLIC_IP>") {
+            return 444;
+        }
+
+        location ^~ /.well-known/acme-challenge/ {
+            limit_except GET HEAD { deny all; }
+            root /var/www/acme;
+            default_type "text/plain";
+            access_log off;
+        }
+
+        location / {
+            return 444;
+        }
+    }
+}

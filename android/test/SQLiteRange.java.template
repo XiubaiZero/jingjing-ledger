@@ -1,0 +1,112 @@
+package cn.jingjing.ledger;
+
+import java.io.*;
+import java.time.LocalDate;
+import java.util.*;
+import org.json.*;
+import static cn.jingjing.ledger.Book.*;
+
+/** Thin host adapter. The runner inserts unchanged production methods and runs SQL on one in-memory connection. */
+class SQLiteRange {
+    static final BufferedReader input=new BufferedReader(new InputStreamReader(System.in,java.nio.charset.StandardCharsets.UTF_8));
+    static class Cursor implements AutoCloseable {
+        JSONArray rows;int index=-1;
+        Cursor(JSONArray rows){this.rows=rows;}
+        public void close(){}
+        boolean moveToNext(){return ++index<rows.length();}
+        boolean moveToFirst(){index=-1;return moveToNext();}
+        String getString(int i){return rows.optJSONArray(index).optString(i);}
+        int getInt(int i){return Integer.parseInt(getString(i));}
+        long getLong(int i){return Long.parseLong(getString(i));}
+    }
+    static class ContentValues extends HashMap<String,Object>{}
+    static class SQLiteDatabase {
+        boolean success;
+        JSONArray run(String sql,Object... args){
+            try{
+                System.out.println(new JSONArray().put(sql).put(new JSONArray(Arrays.asList(args))));
+                String reply=input.readLine();
+                if(reply==null||reply.startsWith("ERROR"))throw new IllegalStateException(reply);
+                return new JSONArray(reply);
+            }catch(IOException|JSONException e){throw new IllegalStateException(e);}
+        }
+        void execSQL(String sql,Object... args){run(sql,args);}
+        Cursor rawQuery(String sql,String[] args){return new Cursor(run(sql,args==null?new Object[0]:args));}
+        int delete(String table,String where,String[] args){
+            return run("DELETE FROM "+table+" WHERE "+where,(Object[])args).optInt(0);
+        }
+        void insertOrThrow(String t,String key,ContentValues v){throw new AssertionError();}
+        int update(String t,ContentValues v,String w,String[] a){throw new AssertionError();}
+        void beginTransaction(){success=false;execSQL("BEGIN");}
+        void setTransactionSuccessful(){success=true;}
+        void endTransaction(){execSQL(success?"COMMIT":"ROLLBACK");}
+    }
+    static final SQLiteDatabase conn=new SQLiteDatabase();
+    static SQLiteDatabase getReadableDatabase(){return conn;}
+    static SQLiteDatabase getWritableDatabase(){return conn;}
+    static long generation;
+    /* BOOKS */
+    static class Sync {
+        static SQLiteDatabase db(){return conn;}
+        static String val(String k){return "synthetic";}
+        static boolean bound(){return true;}
+        static boolean enabled(){return false;}
+        static Sync p(){throw new AssertionError();}
+        Sync edit(){throw new AssertionError();}
+        Sync putString(String k,String v){throw new AssertionError();}
+        void apply(){throw new AssertionError();}
+        /* SYNC */
+    }
+    static int passed;
+    static void expect(String expected,String sql){
+        String got=Sync.scalar(conn,sql);
+        if(!expected.equals(got))throw new AssertionError(sql+" got "+got);
+        passed++;
+    }
+    public static void main(String[] args){
+        SQLiteRange store=new SQLiteRange();
+        store.onCreate(conn);
+        LocalDate day=LocalDate.of(2024,1,2);
+        for(int i=0;i<8;i++){
+            String id=new UUID(0,i+1).toString();
+            int state=new int[]{LIVE,LIVE,WAIT,DRAFT,VOID,LIVE,LIVE,LIVE}[i];
+            int kind=new int[]{OUT,REFUND,OUT,OUT,OUT,IN,MOVE,OUT}[i];
+            conn.execSQL("INSERT INTO entries VALUES(?,?,?,?,?,0,0,100,?,'','',?,'')",
+                0,id,1,state,kind,day.toEpochDay()+(i==7?1:0),i==1?new UUID(0,1).toString():"");
+            conn.execSQL("INSERT INTO sources(id) VALUES(?)",id);
+            if(i==0||i==1||i==4){
+                conn.execSQL("INSERT INTO mirror VALUES('synthetic',?,1,?,'','')",id,i==4?"void":"upsert");
+                conn.execSQL("INSERT INTO queue(book,id,rev,event,body) VALUES('synthetic',?,1,?,'old')",id,id);
+            }
+        }
+        conn.execSQL("INSERT INTO entries SELECT 1,id,rev,state,kind,pay,cat,fen,day,clock,note,parent,hash FROM entries WHERE kind=0 AND state=0");
+        conn.execSQL("INSERT INTO balance_anchor VALUES(0,8000,1,0,1)");
+        conn.execSQL("CREATE TRIGGER fail_write BEFORE INSERT ON changes WHEN (SELECT count(*) FROM changes)=1 BEGIN SELECT RAISE(ABORT,'forced rollback'); END");
+        try{store.deleteRange(0,day,day.plusDays(1));throw new AssertionError("missing rollback");}
+        catch(IllegalStateException e){if(!e.getMessage().contains("forced rollback"))throw e;}
+        if(generation!=0)throw new AssertionError();
+        expect("8","SELECT count(*) FROM entries WHERE scope=0");
+        expect("0","SELECT count(*) FROM changes");
+        expect("8","SELECT count(*) FROM sources");
+        expect("3","SELECT count(*) FROM queue WHERE body='old'");
+        expect("0","SELECT count(*) FROM mirror WHERE op='delete'");
+        conn.execSQL("DROP TRIGGER fail_write");
+        if(store.deleteRange(0,day,day.plusDays(1))!=4||generation!=1)throw new AssertionError();
+        expect("4","SELECT count(*) FROM entries WHERE scope=0");
+        expect("3","SELECT count(*) FROM entries WHERE scope=0 AND state<>0");
+        expect("2","SELECT count(*) FROM entries WHERE scope=1");
+        expect("4","SELECT count(*) FROM changes WHERE rev=2 AND action='delete'");
+        expect(new UUID(0,2).toString(),"SELECT id FROM changes ORDER BY rowid LIMIT 1");
+        expect("4","SELECT count(*) FROM sources");
+        expect("4","SELECT count(*) FROM sources JOIN entries USING(id) WHERE scope=0");
+        expect("8000","SELECT anchor_fen FROM balance_anchor");
+        expect("2","SELECT count(*) FROM mirror WHERE op='delete' AND rev=2");
+        expect(new UUID(0,2).toString(),"SELECT id FROM queue WHERE rev=2 ORDER BY seq LIMIT 1");
+        for(Row row:store.list(0))if(row.state==VOID){row.rev++;Sync.enqueue(conn,row,true,false);}
+        expect("3","SELECT count(*) FROM queue WHERE rev=2 AND json_extract(body,'$.operation')='delete' AND json_type(body,'$.entry')='null'");
+        expect("0","SELECT count(*) FROM queue WHERE body='old'");
+        expect("3","SELECT count(*) FROM mirror WHERE op='delete'");
+        expect("ok","PRAGMA integrity_check");
+        System.err.println("PASS "+passed+" SQLite deleteRange / enqueue checks");
+    }
+}

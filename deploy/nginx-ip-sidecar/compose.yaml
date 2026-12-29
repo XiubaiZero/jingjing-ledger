@@ -1,0 +1,24 @@
+# Route A: Hardened nginx:alpine sidecar sharing AstrBot container network namespace.
+# IMPORTANT:
+# 1. Because `dafeiyu-video-astrbot-1` runs on a Docker bridge network, map ONLY
+#    `"80:80"` and `"443:443"` on the `astrbot` service itself (NEVER map `18641`),
+#    and allow ONLY TCP 80 & 443 in the cloud security group.
+# 2. Generate `nginx.conf` from `nginx.conf.template` by substituting `<PUBLIC_IP>`.
+# 3. Whenever `dafeiyu-video-astrbot-1` is recreated (e.g. image upgrade), recreate this sidecar too.
+
+services:
+  ledger-nginx-ip:
+    image: nginx:alpine
+    container_name: dafeiyu-ledger-nginx-ip
+    network_mode: "container:${ASTRBOT_ID:-dafeiyu-video-astrbot-1}"
+    restart: unless-stopped
+    mem_limit: 64m
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx:size=16m
+      - /var/run:size=4m
+      - /var/log/nginx:size=16m
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+      - ./acme-webroot:/var/www/acme:ro

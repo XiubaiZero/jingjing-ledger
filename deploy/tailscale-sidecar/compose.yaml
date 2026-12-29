@@ -1,0 +1,17 @@
+services:
+  ledger-tailscale:
+    image: tailscale/tailscale:stable
+    container_name: dafeiyu-ledger-tailscale
+    network_mode: "container:${ASTRBOT_ID:-dafeiyu-video-astrbot-1}"
+    restart: unless-stopped
+    mem_limit: 128m
+    environment:
+      - TS_HOSTNAME=dafeiyu-ledger
+      - TS_AUTHKEY=${TS_AUTHKEY}
+      - TS_USERSPACE=true
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_SERVE_CONFIG=/config/serve.json
+      - TS_EXTRA_ARGS=--accept-dns=false
+    volumes:
+      - ./state:/var/lib/tailscale
+      - ./config:/config:ro
